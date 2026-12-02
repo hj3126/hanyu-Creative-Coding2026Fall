@@ -1,6 +1,4 @@
-// BLACK HEART: ml5 hand gestures + Tone sound + real audio waveform.
-// Open your hand, then close it. Rapid repetitions summon a shadow.
-// Type HELP to release it. SPACE also tests a single heartbeat.
+
 let heart, drone, filter, echo, waveform;
 let helpBuffer = null, helpLoad = null, helpOutput;
 let soundReady = false, soundStarting = null;
@@ -16,7 +14,7 @@ const camera = document.getElementById('camera');
 const cameraButton = document.getElementById('start');
 const say = message => { statusBox.textContent = message; };
 
-// Local artwork loads independently so camera/audio controls remain available.
+
 const heartArt = new Image();
 const monsterArt = new Image();
 heartArt.src = 'heart.png';
@@ -37,7 +35,6 @@ function setup() {
   textFont('monospace');
 }
 
-// Initialize once, inside a click/key event (browser audio permission).
 async function startSound() {
   if (soundStarting) return soundStarting;
   soundStarting = (async () => {
@@ -131,7 +128,7 @@ async function startCamera() {
   } finally { starting = false; cameraButton.disabled = running; }
 }
 
-// Compare finger reach with palm size to estimate an open hand or a fist.
+
 function classifyHand(points) {
   if (!points || points.length < 21) return 'none';
   if (!points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) return 'none';
