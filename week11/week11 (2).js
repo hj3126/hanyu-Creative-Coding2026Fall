@@ -1,15 +1,35 @@
-
+// BLACK HEART: ml5 hand gestures + Tone sound + real audio waveform.
+// Open your hand, then close it. Rapid repetitions summon a shadow.
+// Type HELP to release it. SPACE also tests a single heartbeat.
 let heart, melody, drone, filter, echo, waveform;
 let soundReady = false, soundStarting = null;
 let fear = 0, monster = false, progress = 0, opacity = 0;
 let lastBeat = -10000, pulseAt = -10000;
 let model, stream, starting = false, running = false;
 let armed = false, candidate = '', candidateAt = 0;
+let lastDetection = 0, lastSeen = 0, handPoints = [];
+const overlay = document.getElementById('landmarks');
+const overlayContext = overlay.getContext('2d');
 const statusBox = document.getElementById('status');
 const camera = document.getElementById('camera');
 const cameraButton = document.getElementById('start');
 const say = message => { statusBox.textContent = message; };
 
+// Local artwork loads independently so camera/audio controls remain available.
+const heartArt = new Image();
+const monsterArt = new Image();
+heartArt.src = 'heart.png';
+monsterArt.src = 'monster.png';
+heartArt.onerror = () => say('heart.png missing — keep all four files in the same folder.');
+monsterArt.onerror = () => say('monster.png missing — keep all four files in the same folder.');
+function paintArt(art, x, y, size, alpha) {
+  if (!art.complete || !art.naturalWidth) return;
+  drawingContext.save();
+  drawingContext.globalAlpha = Math.max(0, Math.min(1, alpha));
+  drawingContext.globalCompositeOperation = 'screen';
+  drawingContext.drawImage(art, x-size/2, y-size/2, size, size);
+  drawingContext.restore();
+}
 function setup() {
   createCanvas(windowWidth, windowHeight);
   pixelDensity(1);
@@ -71,6 +91,7 @@ async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Open with Live Server or GitHub Pages to use the camera.');
     say('Allow camera access in your browser…');
     stream = await navigator.mediaDevices.getUserMedia({video:{width:640,height:480},audio:false});
+    camera.width = 640; camera.height = 480;
     camera.srcObject = stream;
     await camera.play();
     if (camera.readyState < 2) await new Promise((resolve,reject) => {
@@ -78,10 +99,15 @@ async function startCamera() {
       camera.addEventListener('loadeddata',() => {clearTimeout(timer);resolve();},{once:true});
     });
     camera.hidden = false;
+    overlay.hidden = false;
     say('Loading hand tracking… First load may take a little time.');
     if (typeof ml5 === 'undefined') throw new Error('ml5.js did not load. Check your internet and reload.');
     // Current ml5 API: await model loading, then detectStart(video, callback).
     if (!model) model = await ml5.handPose({maxHands:1});
+    camera.width = camera.videoWidth || 640;
+    camera.height = camera.videoHeight || 480;
+    overlay.width = camera.width; overlay.height = camera.height;
+    lastDetection = performance.now();
     model.detectStart(camera, gotHands);
     running = true;
     cameraButton.textContent = 'CAMERA CONNECTED';
@@ -95,48 +121,69 @@ async function startCamera() {
   } finally { starting = false; cameraButton.disabled = running; }
 }
 
+// Finger reach relative to palm size also works when the hand rotates.
 function classifyHand(points) {
   if (!points || points.length < 21) return 'none';
-  const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+  if (!points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) return 'none';
+  const d = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+  const palm = Math.max(1,d(points[0],points[9]));
   let curled = 0, extended = 0;
-  for (const [tip,joint] of [[8,6],[12,10],[16,14],[20,18]]) {
-    const ratio = distance(points[tip],points[0]) / Math.max(1,distance(points[joint],points[0]));
-    if (ratio < 1.12) curled++;
-    if (ratio > 1.3) extended++;
+  for (const [base,joint,tip] of [[5,6,8],[9,10,12],[13,14,16],[17,18,20]]) {
+    const reach = d(points[tip],points[0]) / Math.max(1,d(points[joint],points[0]));
+    const length = d(points[tip],points[base]) / palm;
+    if (reach < 1.18 || length < 0.55) curled++;
+    else if (reach > 1.20 && length > 0.65) extended++;
   }
   return curled >= 3 ? 'closed' : extended >= 3 ? 'open' : 'uncertain';
 }
-function gotHands(hands) {
-  const state = hands.length ? classifyHand(hands[0].keypoints) : 'none';
-  const now = performance.now();
-  // Losing tracking never counts as opening the hand.
-  if (state === 'none') armed = false;
-  if (state !== candidate) {candidate = state;candidateAt = now;return;}
-  if (now-candidateAt < 110 || monster) return;
-  if (state === 'open') armed = true;
-  if (state === 'closed' && armed) {armed = false;beat();}
-  if (monster) return;
-  say(state === 'none' ? 'No hand detected. Hold one hand in the camera view.' :
-    state === 'open' ? 'OPEN HAND — close your fist to beat.' :
-    state === 'closed' ? 'FIST — open your hand before the next beat.' : 'Show your palm clearly to the camera.');
+function drawLandmarks(points) {
+  const ctx = overlayContext;
+  ctx.clearRect(0,0,overlay.width,overlay.height);
+  if (!points.length) return;
+  ctx.strokeStyle = '#cccccc'; ctx.fillStyle = '#cccccc'; ctx.lineWidth = 3;
+  for (const chain of [[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]]) {
+    ctx.beginPath();
+    chain.forEach((index,i) => {const p=points[index];if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);});
+    ctx.stroke();
+  }
+  for (const p of points) {ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();}
 }
+function gotHands(hands) {
+  const now = performance.now();
+  lastDetection = now;
+  handPoints = hands.length ? hands[0].keypoints : [];
+  const state = classifyHand(handPoints);
+  if (state === 'none') handPoints = [];
+  drawLandmarks(handPoints);
+  if (state !== 'none') lastSeen = now;
+  // Brief tracking gaps do not cancel an already-open hand.
+  if (state === 'none' && now-lastSeen > 700) armed = false;
+  if (state !== candidate) {candidate = state;candidateAt = now;}
+  if (!monster && now-candidateAt >= 65) {
+    if (state === 'open') armed = true;
+    if (state === 'closed' && armed) {armed = false;beat();}
+  }
+  if (monster) {say('怪物出现了 / TYPE H E L P');return;}
+  say(state === 'none' ? '未检测到手 / NO HAND — 将整只手放进小画面' :
+    state === 'open' ? '已识别张手 / OPEN — 现在握拳' :
+    state === 'closed' ? '已识别握拳 / FIST — 张开后再握拳' :
+    '已检测到手 / HAND FOUND — 请完全张开或握紧');
+}
+setInterval(() => {
+  if (running && performance.now()-lastDetection > 10000) {
+    say('摄像头已打开，但模型未返回识别结果。请刷新重试，并把这条提示发给我。');
+  }
+},2000);
 
 function draw() {
-  background(5);
+  background(0);
   if (!monster) fear = Math.max(0,fear-Math.min(deltaTime,100)*0.003);
   opacity = lerp(opacity,monster ? 1 : fear/200,0.05);
   const age = performance.now()-pulseAt;
   const pulse = Math.exp(-age/110) + 0.65*Math.exp(-Math.pow((age-180)/65,2));
-  // Shadow is drawn without external images.
-  push();translate(width/2,height*0.46);
-  scale(Math.min(width/600,height/650));
-  drawingContext.filter = 'blur(16px)';
-  noStroke();fill(125,opacity*100);
-  ellipse(0,-100,135,190);ellipse(0,100,190,320);
-  ellipse(-105,110,45,270);ellipse(105,110,45,270);
-  drawingContext.filter = 'none';
-  fill(220,Math.max(0,opacity-0.5)*400);
-  ellipse(-24,-110,7,4);ellipse(24,-110,7,4);pop();
+  // Generated monster illustration fades in behind the heart.
+  paintArt(monsterArt, width/2, height*0.48,
+    Math.min(width*0.92,height*0.92), opacity);
 
   // Actual audio samples: the line is NOT a pre-drawn fake ECG.
   const samples = soundReady ? waveform.getValue() : new Float32Array(256);
@@ -149,14 +196,11 @@ function draw() {
   }
   endShape();energy = Math.sqrt(energy/samples.length);
 
-  push();translate(width/2,height*0.50);
-  scale(Math.min(width/500,height/550)*(1+pulse*0.16+energy*0.3));
-  fill(3);stroke(105+fear);strokeWeight(1.5);
-  beginShape();vertex(0,-28);
-  bezierVertex(-42,-88,-103,-38,-66,19);
-  bezierVertex(-47,49,-16,64,0,88);
-  bezierVertex(16,64,47,49,66,19);
-  bezierVertex(103,-38,42,-88,0,-28);endShape(CLOSE);pop();
+  // Black anatomical heart is visible from the opening screen.
+  // Screen compositing lets both black backgrounds merge without a square border.
+  const heartSize = Math.min(width*0.60,height*0.53,430);
+  paintArt(heartArt,width/2,height*0.50,
+    heartSize*(1+pulse*0.16+energy*0.3),1-opacity*0.70);
   noStroke();fill(160);textAlign(CENTER,CENTER);textSize(15);
   text('S I G N A L   L O S T',width/2,35);
   textSize(12);fill(180);
