@@ -167,14 +167,14 @@ function gotHands(hands) {
     if (state === 'closed' && armed) {armed = false;beat();}
   }
   if (monster) {say('怪物出现了 / TYPE H E L P');return;}
-  say(state === 'none' ? '未检测到手 / NO HAND — 将整只手放进小画面' :
-    state === 'open' ? '已识别张手 / OPEN — 现在握拳' :
-    state === 'closed' ? '已识别握拳 / FIST — 张开后再握拳' :
-    '已检测到手 / HAND FOUND — 请完全张开或握紧');
+  say(state === 'none' ? ' / NO HAND — ' :
+    state === 'open' ? '/ OPEN — ' :
+    state === 'closed' ? '已识别握拳 / FIST — ' :
+    '已检测到手 / HAND FOUND — ');
 }
 setInterval(() => {
   if (running && performance.now()-lastDetection > 10000) {
-    say('摄像头已打开，但模型未返回识别结果。请刷新重试，并把这条提示发给我。');
+    say('。');
   }
 },2000);
 
