@@ -1,7 +1,8 @@
 // BLACK HEART: ml5 hand gestures + Tone sound + real audio waveform.
 // Open your hand, then close it. Rapid repetitions summon a shadow.
 // Type HELP to release it. SPACE also tests a single heartbeat.
-let heart, melody, drone, filter, echo, waveform;
+let heart, drone, filter, echo, waveform;
+let helpBuffer = null, helpLoad = null, helpOutput;
 let soundReady = false, soundStarting = null;
 let fear = 0, monster = false, progress = 0, opacity = 0;
 let lastBeat = -10000, pulseAt = -10000;
@@ -50,11 +51,17 @@ async function startSound() {
     echo = new Tone.FeedbackDelay({delayTime:0.22, feedback:0.18, wet:0.12}).connect(filter);
     heart = new Tone.MembraneSynth({pitchDecay:0.035, octaves:2,
       envelope:{attack:0.003, decay:0.16, sustain:0, release:0.08}, volume:-7}).connect(echo);
-    // HELP: dark dissonant pairs, softened by a low-pass filter.
-    const helpFilter = new Tone.Filter(1100, 'lowpass').connect(limiter);
-    const helpEcho = new Tone.FeedbackDelay({delayTime:0.36, feedback:0.36, wet:0.30}).connect(helpFilter);
-    melody = new Tone.PolySynth(Tone.Synth, {oscillator:{type:'triangle'},
-      envelope:{attack:0.025, decay:0.30, sustain:0.18, release:1.6}, volume:-21}).connect(helpEcho);
+    // Route the uploaded HELP sound through the same output and waveform analyzer.
+    helpOutput = limiter;
+    helpLoad = new Promise((resolve, reject) => {
+      new Tone.ToneAudioBuffer('help.mp3', buffer => {
+        helpBuffer = buffer;
+        resolve(buffer);
+      }, reject);
+    });
+    helpLoad.catch(() => {
+      document.getElementById('error').textContent = 'HELP sound could not load. Keep help.mp3 in the same folder and reload.';
+    });
     drone = new Tone.PolySynth(Tone.Synth, {oscillator:{type:'sawtooth'},
       envelope:{attack:0.5, decay:0.3, sustain:0.5, release:0.8}, volume:-28}).connect(filter);
     soundReady = true;
@@ -124,7 +131,7 @@ async function startCamera() {
   } finally { starting = false; cameraButton.disabled = running; }
 }
 
-// Finger reach relative to palm size also works when the hand rotates.
+// Compare finger reach with palm size to estimate an open hand or a fist.
 function classifyHand(points) {
   if (!points || points.length < 21) return 'none';
   if (!points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) return 'none';
@@ -166,15 +173,15 @@ function gotHands(hands) {
     if (state === 'open') armed = true;
     if (state === 'closed' && armed) {armed = false;beat();}
   }
-  if (monster) {say('怪物出现了 / TYPE H E L P');return;}
-  say(state === 'none' ? ' / NO HAND — ' :
-    state === 'open' ? '/ OPEN — ' :
-    state === 'closed' ? '已识别握拳 / FIST — ' :
-    '已检测到手 / HAND FOUND — ');
+  if (monster) {say('TYPE H E L P');return;}
+  say(state === 'none' ? 'NO HAND — Place your whole hand inside the camera view.' :
+    state === 'open' ? 'OPEN HAND — Now close your fist.' :
+    state === 'closed' ? 'FIST — Open your hand before closing it again.' :
+    'HAND FOUND — Fully open your hand or close your fist.');
 }
 setInterval(() => {
   if (running && performance.now()-lastDetection > 10000) {
-    say('。');
+    say('Camera is on, but hand tracking is not responding. Refresh the page and try again.');
   }
 },2000);
 
@@ -188,7 +195,7 @@ function draw() {
   paintArt(monsterArt, width/2, height*0.48,
     Math.min(width*0.92,height*0.92), opacity);
 
-  // Actual audio samples: the line is NOT a pre-drawn fake ECG.
+  // Draw a waveform from the current audio samples.
   const samples = soundReady ? waveform.getValue() : new Float32Array(256);
   let energy = 0;
   noFill();stroke(170);strokeWeight(1);
@@ -213,6 +220,20 @@ function draw() {
   text('LIVE AUDIO WAVEFORM',width/2,height-82);
 }
 
+// A separate player allows quick letters to overlap without cutting the sample off.
+async function playHelpSound() {
+  try {
+    await helpLoad;
+    if (!helpBuffer || !helpOutput) return;
+    const player = new Tone.Player(helpBuffer).connect(helpOutput);
+    player.volume.value = -6;
+    player.onstop = () => player.dispose();
+    player.start();
+  } catch (error) {
+    document.getElementById('error').textContent = 'HELP sound could not load. Check help.mp3.';
+  }
+}
+
 window.addEventListener('keydown',async event => {
   if (event.repeat) return;
   if (event.code === 'Space') {event.preventDefault();await testBeat();return;}
@@ -220,9 +241,7 @@ window.addEventListener('keydown',async event => {
   const letter = event.key.toLowerCase();
   if (!/^[a-z]$/.test(letter)) return;
   if (letter === 'help'[progress]) {
-    // Close pitches create an uneasy beating sound; P ends in a low rumble.
-    const helpNotes = [['C3','Db3'], ['Ab2','A2'], ['D3','Eb3'], ['C2','Db2']];
-    melody.triggerAttackRelease(helpNotes[progress], progress === 3 ? 0.65 : 0.18);
+    playHelpSound();
     progress++;
     if (progress === 4) {
       drone.releaseAll();monster=false;fear=0;progress=0;armed=false;
