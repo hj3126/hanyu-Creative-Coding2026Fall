@@ -1,416 +1,272 @@
-// ---------- 声音变量 ----------
+// BLACK HEART — p5.js + Tone.js + MediaPipe
+// Open hand -> make a fist to trigger one heartbeat.
+// Fast repeated fists summon the monster. Type HELP to banish it.
 
-let synth;
-let delay;
-let filter;
-let waveform;
-
-let started = false;
-let starting = false;
-let keysDown = [];
-
-let letters = [
-  "a", "w", "s", "e", "d", "f", "t",
-  "g", "y", "h", "u", "j", "k"
-];
-
-let notes = [
-  "C2", "C#2", "D2", "D#2", "E2", "F2", "F#2",
-  "G2", "G#2", "A2", "A#2", "B2", "C3"
-];
-
-// ---------- 图片变量 ----------
-
-let monsterImage;
-let imageReady = false;
-let imageFailed = false;
+let heartSynth, helpSynth, monsterSynth, filter, delay, waveform;
+let audioReady = false;
+let fear = 0;
+let monsterActive = false;
+let helpProgress = 0;
+let lastFistAt = -10000;
+let heartbeatAt = -10000;
 let monsterOpacity = 0;
-
-
-// ---------- 设置 ----------
+let soundEnergy = 0;
+let gameStarted = false;
+let firstAudioError = false;
+window.uiMessage = 'CLICK ANYWHERE TO START AUDIO';
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
-  pixelDensity(1);
-
-  textFont("monospace");
-  textAlign(CENTER, CENTER);
-
-  setStatus("Click anywhere to start audio");
-
-  // 加载怪物图片
-  // 图片加载失败也不会阻止声音和波形运行
-  loadImage(
-    "monster.png",
-
-    function (img) {
-      monsterImage = img;
-      imageReady = true;
-    },
-
-    function () {
-      imageFailed = true;
-      console.error(
-        "找不到 monster.png，请检查图片名称和文件夹位置。"
-      );
-    }
-  );
-
-  // 切换窗口时停止音符
-  window.addEventListener("blur", stopNotes);
-
-  document.addEventListener("visibilitychange", function () {
-    if (document.hidden) {
-      stopNotes();
-    }
-  });
+  textFont('Arial');
 }
 
-
-// ---------- 点击开启声音 ----------
-
-async function mousePressed() {
-  if (started || starting) return;
-
-  if (typeof Tone === "undefined") {
-    setStatus("Tone.js 未加载，请检查网络后刷新页面");
-    return;
-  }
-
-  starting = true;
-  setStatus("Starting audio...");
-
+window.startSound = async function () {
   try {
     await Tone.start();
+    if (audioReady) return;
 
-    // 回声
-    delay = new Tone.FeedbackDelay({
-      delayTime: 0.45,
-      feedback: 0.55,
-      wet: 0.4
-    }).toDestination();
-
-    // 低通滤波：削弱高频，让声音更低沉
-    filter = new Tone.Filter({
-      frequency: 700,
-      type: "lowpass",
-      Q: 3
-    }).connect(delay);
-
-    // 锯齿波合成器：粗糙的机械感
-    synth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: {
-        type: "sawtooth"
-      },
-
-      envelope: {
-        attack: 0.15,
-        decay: 0.3,
-        sustain: 0.6,
-        release: 1.5
-      }
-    }).connect(filter);
-
-    synth.volume.value = -18;
-
-    // 读取声音波形
+    delay = new Tone.FeedbackDelay({ delayTime: 0.34, feedback: 0.42, wet: 0.4 });
+    filter = new Tone.Filter({ type: 'lowpass', frequency: 850, Q: 1.5 }).toDestination();
+    delay.connect(filter);
     waveform = new Tone.Waveform(512);
-    delay.connect(waveform);
+    filter.connect(waveform);
 
-    started = true;
+    // Short, low heartbeat: oscillator + ADSR envelope
+    heartSynth = new Tone.PolySynth().connect(delay);
+    heartSynth.volume.value = -9;
+    heartSynth.set({
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.005, decay: 0.17, sustain: 0, release: 0.10 }
+    });
 
-    setStatus(
-      "Audio ready — hold A W S E D F T G Y H U J K"
-    );
+    // Low dissonant monster drone
+    monsterSynth = new Tone.PolySynth().connect(delay);
+    monsterSynth.volume.value = -25;
+    monsterSynth.set({
+      oscillator: { type: 'fatsawtooth', count: 3, spread: 28 },
+      envelope: { attack: 1.2, decay: 0.4, sustain: 0.7, release: 1.5 }
+    });
+
+    // Letters in HELP produce a little musical phrase
+    helpSynth = new Tone.PolySynth().connect(delay);
+    helpSynth.volume.value = -14;
+    helpSynth.set({
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.02, decay: 0.17, sustain: 0.15, release: 0.5 }
+    });
+
+    audioReady = true;
   } catch (error) {
-    // 清理启动失败时可能创建的节点
-    if (synth) synth.dispose();
-    if (filter) filter.dispose();
-    if (delay) delay.dispose();
-    if (waveform) waveform.dispose();
-
-    synth = undefined;
-    filter = undefined;
-    delay = undefined;
-    waveform = undefined;
-
-    setStatus("声音启动失败，点击重试");
-    console.error(error);
-  } finally {
-    starting = false;
-  }
-}
-
-
-// ---------- 画面 ----------
-
-function draw() {
-  background(0);
-
-  let sounding = keysDown.length > 0;
-
-  // 最底层：怪物图片
-  drawMonster(sounding);
-
-  // 扫描线
-  stroke(255, 15);
-  strokeWeight(1);
-
-  for (let y = 0; y < height; y += 6) {
-    line(0, y, width, y);
-  }
-
-  // 噪点
-  let grainCount = sounding ? 350 : 80;
-
-  for (let i = 0; i < grainCount; i++) {
-    stroke(255, random(15, 65));
-    point(random(width), random(height));
-  }
-
-  // 鼠标左右控制音色
-  if (started) {
-    let frequency = map(
-      constrain(mouseX, 0, width),
-      0,
-      width,
-      150,
-      1800
-    );
-
-    filter.frequency.rampTo(frequency, 0.1);
-  }
-
-  // 声音启动前显示一条直线
-  let values = waveform ? waveform.getValue() : [0, 0];
-
-  push();
-
-  // 发声时波形轻微抖动
-  if (sounding) {
-    translate(random(-2, 2), random(-2, 2));
-  }
-
-  noFill();
-
-  // 波形的两层重影
-  if (sounding) {
-    stroke(255, 40);
-    strokeWeight(1);
-
-    for (let offset of [-12, 12]) {
-      beginShape();
-
-      for (let i = 0; i < values.length; i++) {
-        let x = map(
-          i, 0, values.length - 1,
-          0, width
-        );
-
-        let y =
-          height / 2 +
-          values[i] * height * 0.7 +
-          offset;
-
-        vertex(x, y);
-      }
-
-      endShape();
+    console.error('Audio could not start:', error);
+    if (!firstAudioError) {
+      firstAudioError = true;
+      window.uiMessage = 'AUDIO UNAVAILABLE — CHECK CONSOLE';
     }
   }
+};
 
-  // 白色主波形
-  stroke(255, 220);
-  strokeWeight(1.5);
+window.registerFist = function () {
+  const now = millis();
+  if (!audioReady) return;
+  if (monsterActive) return;  // Once summoned, HELP is the only escape.
+  if (now - lastFistAt < 250) return; // Prevent double detections.
 
-  beginShape();
+  let interval = now - lastFistAt;
+  lastFistAt = now;
+  heartbeatAt = now;
+  gameStarted = true;
 
-  for (let i = 0; i < values.length; i++) {
-    let x = map(
-      i, 0, values.length - 1,
-      0, width
-    );
+  // Faster repeated fists raise fear faster.
+  if (interval < 650) fear += 25;
+  else if (interval < 1200) fear += 18;
+  else fear += 11;
+  fear = constrain(fear, 0, 100);
 
-    let y =
-      height / 2 +
-      values[i] * height * 0.7;
+  // Two hits make the heart sound more organic.
+  let t = Tone.now();
+  heartSynth.triggerAttackRelease('C2', 0.12, t, 0.95);
+  heartSynth.triggerAttackRelease('G1', 0.10, t + 0.13, 0.65);
 
-    vertex(x, y);
+  if (fear >= 100) summonMonster();
+};
+
+function summonMonster() {
+  monsterActive = true;
+  fear = 100;
+  helpProgress = 0;
+  monsterSynth.triggerAttack(['C2', 'Db2']);
+  filter.frequency.rampTo(2200, 0.8);
+  window.uiMessage = 'TYPE H E L P';
+}
+
+function banishMonster() {
+  monsterActive = false;
+  helpProgress = 0;
+  fear = 0;
+  lastFistAt = millis();
+  if (audioReady) {
+    monsterSynth.triggerRelease(['C2', 'Db2']);
+    filter.frequency.rampTo(850, 1);
+  }
+  window.uiMessage = 'SIGNAL RESTORED — MAKE A FIST AGAIN';
+}
+
+function draw() {
+  background(4);
+  if (!monsterActive) fear = max(0, fear - deltaTime * 0.0015);
+  monsterOpacity = lerp(monsterOpacity, monsterActive ? 1 : fear / 150, 0.045);
+
+  if (audioReady) {
+    const values = waveform.getValue();
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) sum += abs(values[i]);
+    soundEnergy = lerp(soundEnergy, sum / values.length, 0.2);
   }
 
-  endShape();
+  drawAtmosphere();
+  drawMonster();
+  drawHeart();
+  drawHUD();
+}
 
-  // 偶尔出现短小的故障条纹
-  if (sounding && random() < 0.08) {
-    noStroke();
-    fill(255, 45);
-
-    rect(
-      random(width * 0.6),
-      random(height * 0.25, height * 0.75),
-      random(40, width * 0.4),
-      random(1, 4)
-    );
-  }
-
-  pop();
-
-  // 标题
+// Quiet VHS scanlines and a single horizontal reference line.
+function drawAtmosphere() {
   noStroke();
-  fill(190);
-  textSize(18);
-
-  text(
-    "S I G N A L   L O S T",
-    width / 2,
-    50
-  );
-
-  // 状态文字
-  textSize(12);
-  fill(sounding ? 220 : 90);
-
-  text(
-    sounding
-      ? "SOMETHING IS LISTENING"
-      : "WAITING FOR SIGNAL",
-    width / 2,
-    height - 105
-  );
-
-  // 键盘提示
-  fill(150);
-
-  text(
-    "A W S E D F T G Y H U J K",
-    width / 2,
-    height - 60
-  );
-
-  fill(100);
-
-  text(
-    "Hold keys to play · Move mouse to change tone",
-    width / 2,
-    height - 35
-  );
-
-  // 图片加载失败提示
-  if (imageFailed) {
-    fill(180);
-
-    text(
-      "Image missing: put monster.png next to week11.html",
-      width / 2,
-      115
-    );
+  for (let y = 0; y < height; y += 5) {
+    fill(140, 140, 140, 8);
+    rect(0, y, width, 1);
   }
+  for (let i = 0; i < 30; i++) {
+    fill(150, random(5, 24));
+    rect(random(width), random(height), random(1, 2), 1);
+  }
+  stroke(135, 135, 135, 165);
+  strokeWeight(1);
+  const lineY = height * 0.505;
+  line(0, lineY, width, lineY);
 }
 
-
-// ---------- 怪物图片 ----------
-
-function drawMonster(sounding) {
-  // 按键时出现，松开后消失
-  let targetOpacity = sounding ? 255 : 0;
-
-  monsterOpacity = lerp(
-    monsterOpacity,
-    targetOpacity,
-    0.025
-  );
-
-  if (!imageReady) return;
-
+function drawMonster() {
+  if (monsterOpacity < 0.01) return;
   push();
-
-  imageMode(CENTER);
-  tint(255, monsterOpacity);
-
-  // 保持比例，完整显示图片
-  let imageScale = min(
-    width / monsterImage.width,
-    height / monsterImage.height
-  );
-
-  // 轻微左右漂移
-  let sway = sin(millis() * 0.0008) * 5;
-
-  image(
-    monsterImage,
-    width / 2 + sway,
-    height / 2,
-    monsterImage.width * imageScale,
-    monsterImage.height * imageScale
-  );
-
+  const sizeFactor = min(width / 900, height / 650, 1.1);
+  translate(width / 2, height * 0.46);
+  scale(max(0.65, sizeFactor));
+  const a = monsterOpacity * 200;
+  const jitter = monsterActive ? 2 : 0.5;
+  translate(random(-jitter, jitter), random(-jitter, jitter));
+  drawingContext.save();
+  drawingContext.filter = 'blur(20px)';
+  noStroke();
+  fill(68, 68, 68, a * 0.55);
+  ellipse(0, -135, 148, 195);
+  ellipse(0, 55, 205, 330);
+  ellipse(-100, 65, 61, 260);
+  ellipse(100, 65, 61, 260);
+  drawingContext.restore();
+  if (monsterOpacity > 0.43) {
+    const eyeAlpha = map(monsterOpacity, 0.43, 1, 0, 210, true);
+    noStroke();
+    fill(200, 200, 200, eyeAlpha);
+    ellipse(-27, -145, 7, 4);
+    ellipse(27, -145, 7, 4);
+  }
   pop();
 }
 
+// A black heart: barely visible until your hand makes it beat.
+function drawHeart() {
+  push();
+  translate(width / 2, height * 0.51);
+  const age = millis() - heartbeatAt;
+  const pulse = age >= 0 ? 0.25 * exp(-age / 300) * abs(sin(age * 0.027)) : 0;
+  const size = min(width * 0.15, height * 0.23, 135);
+  scale(size / 140 * (1 + pulse + soundEnergy * 0.5));
 
-// ---------- 键盘控制 ----------
-
-function keyPressed(event) {
-  if (!started) return;
-
-  let pressedKey = getLetter(event);
-  let index = letters.indexOf(pressedKey);
-
-  // 避免长按时重复触发同一个音
-  if (index !== -1 && !keysDown.includes(pressedKey)) {
-    synth.triggerAttack(notes[index]);
-    keysDown.push(pressedKey);
-  }
-
-  if (index !== -1) return false;
+  drawingContext.save();
+  drawingContext.shadowBlur = 9 + fear * 0.23 + pulse * 65;
+  drawingContext.shadowColor = `rgba(170,170,170,${0.12 + fear / 850})`;
+  stroke(57 + fear * 0.46, 57 + fear * 0.46, 57 + fear * 0.46, 160);
+  strokeWeight(1.6);
+  fill(1, 1, 1);
+  beginShape();
+  vertex(0, -34);
+  bezierVertex(-34, -90, -89, -51, -70, 5);
+  bezierVertex(-59, 43, -12, 73, 0, 94);
+  bezierVertex(18, 70, 61, 39, 71, 5);
+  bezierVertex(88, -52, 29, -90, 0, -34);
+  endShape(CLOSE);
+  drawingContext.restore();
+  pop();
 }
 
-function keyReleased(event) {
-  if (!started) return;
+function drawHUD() {
+  push();
+  textAlign(CENTER, CENTER);
+  textFont('Courier New');
+  noStroke();
 
-  let releasedKey = getLetter(event);
-  let index = letters.indexOf(releasedKey);
+  // Screenshot-inspired quiet title and subtitle.
+  fill(170);
+  textSize(15);
+  text('S I G N A L   L O S T', width / 2, 46);
+  fill(108);
+  textSize(10);
+  text(audioReady ? 'Audio connected' : 'Click anywhere to start audio', width / 2, 85);
 
-  if (
-    index !== -1 &&
-    keysDown.includes(releasedKey)
-  ) {
-    synth.triggerRelease(notes[index]);
-
-    keysDown = keysDown.filter(function (item) {
-      return item !== releasedKey;
-    });
+  // The heart stays in the center; all other elements are subtle.
+  const bottom = height * 0.85;
+  fill(monsterActive ? 185 : 104);
+  textSize(10);
+  if (monsterActive) {
+    text('TYPE  H E L P', width / 2, bottom);
+    fill(220);
+    textSize(16);
+    const typed = 'HELP'.slice(0, helpProgress);
+    text(typed + '_'.repeat(4 - helpProgress), width / 2, bottom + 34);
+  } else {
+    text(fear > 0 ? 'HEART RATE  ' + floor(fear) + '%' : 'WAITING FOR SIGNAL', width / 2, bottom);
+    fill(83);
+    textSize(9);
+    text(gameStarted ? 'OPEN HAND  /  CLOSE FIST' : 'MAKE A FIST TO BEGIN', width / 2, bottom + 40);
   }
-
-  if (index !== -1) return false;
+  fill(75);
+  textSize(9);
+  text('Hand gestures  ·  Type HELP when it appears', width / 2, bottom + 65);
+  if (window.uiMessage && window.uiMessage !== 'CLICK ANYWHERE TO START AUDIO') {
+    fill(110);
+    textSize(9);
+    text(window.uiMessage, width / 2, min(height - 57, bottom + 88));
+  }
+  pop();
 }
 
-// 根据实际键位识别字母
-function getLetter(event) {
-  if (
-    event &&
-    event.code &&
-    event.code.startsWith("Key")
-  ) {
-    return event.code.slice(3).toLowerCase();
-  }
-
-  return String(key).toLowerCase();
+// Browsers require an actual user gesture to unlock sound.
+function mousePressed() {
+  if (!audioReady) window.startSound();
 }
 
-
-// ---------- 其他功能 ----------
-
-function stopNotes() {
-  if (started && synth) {
-    synth.releaseAll();
+function keyPressed() {
+  if (key === ' ' || keyCode === 32) {
+    window.startSound().then(() => window.registerFist());
+    return false;
   }
 
-  keysDown = [];
-}
+  if (!monsterActive) return;
+  const letter = key.toLowerCase();
+  const word = 'help';
 
-function setStatus(message) {
-  document.getElementById("status").textContent = message;
+  if (letter === word[helpProgress]) {
+    if (audioReady) {
+      const notes = ['C4', 'D4', 'E4', 'G4'];
+      helpSynth.triggerAttackRelease(notes[helpProgress], '8n');
+    }
+    helpProgress++;
+    if (helpProgress === 4) banishMonster();
+  } else if (letter.length === 1 && /[a-z]/.test(letter)) {
+    helpProgress = letter === 'h' ? 1 : 0;
+    if (helpProgress === 1 && audioReady) helpSynth.triggerAttackRelease('C4', '8n');
+  }
 }
 
 function windowResized() {
