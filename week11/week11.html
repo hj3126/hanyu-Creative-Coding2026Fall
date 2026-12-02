@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>Signal Lost</title>
+
+  <!-- p5.js：绘制视觉效果 -->
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
+
+  <!-- Tone.js：生成声音 -->
+  <script src="https://cdn.jsdelivr.net/npm/tone@14.8.49/build/Tone.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    #status {
+      position: fixed;
+      top: 80px;
+      left: 0;
+      width: 100%;
+      padding: 0 20px;
+      box-sizing: border-box;
+      color: #999;
+      text-align: center;
+      font: 12px monospace;
+      pointer-events: none;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="status">
+    L
+  </div>
+
+  <script src="week11.js"></script>
+</body>
+</html>

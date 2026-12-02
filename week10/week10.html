@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>SUBWAY / NOISE</title>
+
+    <style>
+        body {
+            background: #0a1018;
+            color: white;
+            font-family: Arial;
+            margin: 40px;
+        }
+
+        main {
+            max-width: 1000px;
+            margin: auto;
+        }
+
+        img {
+            width: 100%;
+            border-radius: 10px;
+        }
+
+        p {
+            color: lightblue;
+        }
+
+        button {
+            padding: 12px 25px;
+            background: lightblue;
+            border: none;
+            border-radius: 8px;
+            font-size: 18px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+
+<body>
+
+    <main>
+
+        <h1>SUBWAY / NOISE</h1>
+
+        <p>
+            Move right to increase distortion.
+            Move down to increase echo.
+        </p>
+
+        <div id="scene">
+            <img src="subway.png">
+        </div>
+
+        <br>
+
+        <button id="playButton">▶ Play</button>
+
+ 
+
+        <!-- Temporary audio test -->
+        <audio
+            id="recording"
+            src="subway.mp3"
+            controls
+            preload="auto"
+            loop>
+        </audio>
+
+    </main>
+
+    <script src="sketch.js"></script>
+
+</body>
+</html>
