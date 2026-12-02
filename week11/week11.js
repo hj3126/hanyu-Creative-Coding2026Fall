@@ -50,8 +50,11 @@ async function startSound() {
     echo = new Tone.FeedbackDelay({delayTime:0.22, feedback:0.18, wet:0.12}).connect(filter);
     heart = new Tone.MembraneSynth({pitchDecay:0.035, octaves:2,
       envelope:{attack:0.003, decay:0.16, sustain:0, release:0.08}, volume:-7}).connect(echo);
-    melody = new Tone.Synth({oscillator:{type:'triangle'},
-      envelope:{attack:0.01, decay:0.12, sustain:0.1, release:0.3}, volume:-16}).connect(echo);
+    // HELP: dark dissonant pairs, softened by a low-pass filter.
+    const helpFilter = new Tone.Filter(1100, 'lowpass').connect(limiter);
+    const helpEcho = new Tone.FeedbackDelay({delayTime:0.36, feedback:0.36, wet:0.30}).connect(helpFilter);
+    melody = new Tone.PolySynth(Tone.Synth, {oscillator:{type:'triangle'},
+      envelope:{attack:0.025, decay:0.30, sustain:0.18, release:1.6}, volume:-21}).connect(helpEcho);
     drone = new Tone.PolySynth(Tone.Synth, {oscillator:{type:'sawtooth'},
       envelope:{attack:0.5, decay:0.3, sustain:0.5, release:0.8}, volume:-28}).connect(filter);
     soundReady = true;
@@ -217,7 +220,9 @@ window.addEventListener('keydown',async event => {
   const letter = event.key.toLowerCase();
   if (!/^[a-z]$/.test(letter)) return;
   if (letter === 'help'[progress]) {
-    melody.triggerAttackRelease(['C4','D4','E4','G4'][progress],0.12);
+    // Close pitches create an uneasy beating sound; P ends in a low rumble.
+    const helpNotes = [['C3','Db3'], ['Ab2','A2'], ['D3','Eb3'], ['C2','Db2']];
+    melody.triggerAttackRelease(helpNotes[progress], progress === 3 ? 0.65 : 0.18);
     progress++;
     if (progress === 4) {
       drone.releaseAll();monster=false;fear=0;progress=0;armed=false;
