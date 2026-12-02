@@ -1,4 +1,4 @@
-// BLACK HEART — p5.js + Tone.js + MediaPipe
+// BLACK HEART — p5.js + Tone.js + ml5.js HandPose
 // Open hand -> make a fist to trigger one heartbeat.
 // Fast repeated fists summon the monster. Type HELP to banish it.
 
@@ -13,6 +13,15 @@ let monsterOpacity = 0;
 let soundEnergy = 0;
 let gameStarted = false;
 let firstAudioError = false;
+
+// ml5.js HandPose — webcam + fist recognition
+let handPoseModel;
+let handVideo;
+let cameraStarting = false;
+let cameraRunning = false;
+let fistCandidate = false;
+let fistCandidateSince = 0;
+let fistStable = false;
 window.uiMessage = 'CLICK ANYWHERE TO START AUDIO';
 
 function setup() {
@@ -271,4 +280,73 @@ function keyPressed() {
 
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
+}
+
+
+// ml5.js v1.x — the same handPose API used in class.
+window.startCamera = async function () {
+  if (cameraStarting || cameraRunning) return;
+  cameraStarting = true;
+  const button = document.getElementById('startButton');
+  button.textContent = 'CONNECTING...';
+
+  try {
+    await window.startSound();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Camera requires localhost or HTTPS.');
+    }
+
+    // Create the camera inside p5. ml5's detectStart expects a p5 media element.
+    handVideo = createCapture(VIDEO);
+    handVideo.size(640, 480);
+    handVideo.hide();
+
+    handPoseModel = await ml5.handPose();
+    handPoseModel.detectStart(handVideo, gotHands);
+
+    cameraRunning = true;
+    button.textContent = 'CAMERA CONNECTED';
+    window.uiMessage = 'OPEN HAND, THEN CLOSE FIST';
+  } catch (error) {
+    console.error('ml5 camera/handPose error:', error);
+    button.textContent = 'RETRY CAMERA';
+    window.uiMessage = 'CAMERA UNAVAILABLE — USE SPACE';
+    if (handVideo && handVideo.elt && handVideo.elt.srcObject) {
+      handVideo.elt.srcObject.getTracks().forEach(track => track.stop());
+    }
+    if (handVideo) handVideo.remove();
+    handVideo = null;
+  } finally {
+    cameraStarting = false;
+  }
+};
+
+// Each detected hand contains 21 landmarks (keypoints).
+// A fist generally has four fingertips nearer to the wrist than their middle joints.
+function handIsFist(keypoints) {
+  if (!keypoints || keypoints.length < 21) return false;
+  const wrist = keypoints[0];
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  let fingersCurled = 0;
+  for (const [tip, middle] of [[8, 6], [12, 10], [16, 14], [20, 18]]) {
+    if (dist(keypoints[tip], wrist) < dist(keypoints[middle], wrist) * 1.13) {
+      fingersCurled++;
+    }
+  }
+  return fingersCurled >= 3;
+}
+
+function gotHands(hands) {
+  const isFist = hands.length > 0 && handIsFist(hands[0].keypoints);
+  const now = millis();
+
+  // Ignore quick fluctuations in tracking; trigger only on open -> closed.
+  if (isFist !== fistCandidate) {
+    fistCandidate = isFist;
+    fistCandidateSince = now;
+  }
+  if (now - fistCandidateSince > 140 && fistStable !== fistCandidate) {
+    fistStable = fistCandidate;
+    if (fistStable) window.registerFist();
+  }
 }
